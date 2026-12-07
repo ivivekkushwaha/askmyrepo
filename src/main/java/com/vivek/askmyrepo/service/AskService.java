@@ -1,16 +1,19 @@
 package com.vivek.askmyrepo.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vivek.askmyrepo.dto.AskResponse;
 import com.vivek.askmyrepo.dto.Source;
+import com.vivek.askmyrepo.entity.ChatMessage;
+import com.vivek.askmyrepo.repository.ChatMessageRepository;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Service;
-
-import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class AskService {
@@ -24,13 +27,21 @@ public class AskService {
 
     private final VectorStore vectorStore;
     private final ChatClient chat;
+    private final ChatMessageRepository chatMessageRepository;
+    private final ObjectMapper objectMapper;
 
-    public AskService(VectorStore vectorStore, ChatClient.Builder builder) {
+    public AskService(
+            VectorStore vectorStore,
+            ChatClient.Builder builder,
+            ChatMessageRepository chatMessageRepository,
+            ObjectMapper objectMapper) {
         this.vectorStore = vectorStore;
         this.chat = builder.defaultSystem(SYSTEM).build();
+        this.chatMessageRepository = chatMessageRepository;
+        this.objectMapper = objectMapper;
     }
 
-    public AskResponse ask(String owner, String repo, String question) {
+    public AskResponse ask(String userId, String owner, String repo, String question) {
         String repoKey = owner + "/" + repo;
 
         List<Document> hits = vectorStore.similaritySearch(
@@ -42,20 +53,50 @@ public class AskService {
                         .build());
 
         if (hits.isEmpty()) {
-            return new AskResponse("I couldn't find anything relevant to that question in the indexed files.", List.of());
+            AskResponse empty = new AskResponse(
+                    "I couldn't find anything relevant to that question in the indexed files.",
+                    List.of());
+            saveMessage(userId, repoKey, question, empty);
+            return empty;
         }
 
         String context = hits.stream()
                 .map(Document::getText)
                 .collect(Collectors.joining("\n\n---\n\n"));
 
-        String answer = chat.prompt()
-                .user(u -> u.text("""
+        // Optional: include the last few Q&A turns for multi-session continuity
+        List<ChatMessage> recent = chatMessageRepository.findByUserIdAndRepoKeyOrderByCreatedAtAsc(userId, repoKey);
+        int fromIndex = Math.max(0, recent.size() - 4);
+        String history = recent.subList(fromIndex, recent.size()).stream()
+                .map(m -> "Q: " + m.getQuestion() + "\nA: " + m.getAnswer())
+                .collect(Collectors.joining("\n\n"));
+
+        String userPrompt = history.isBlank()
+                ? """
                         Context:
                         {context}
 
                         Question: {question}
-                        """).param("context", context).param("question", question))
+                        """
+                : """
+                        Recent conversation:
+                        {history}
+
+                        Context:
+                        {context}
+
+                        Question: {question}
+                        """;
+
+        String answer = chat.prompt()
+                .user(u -> {
+                    u.text(userPrompt)
+                            .param("context", context)
+                            .param("question", question);
+                    if (!history.isBlank()) {
+                        u.param("history", history);
+                    }
+                })
                 .call()
                 .content();
 
@@ -67,6 +108,19 @@ public class AskService {
                 .distinct()
                 .toList();
 
-        return new AskResponse(answer, sources);
+        AskResponse response = new AskResponse(answer, sources);
+        saveMessage(userId, repoKey, question, response);
+        return response;
+    }
+
+    private void saveMessage(String userId, String repoKey, String question, AskResponse response) {
+        String sourcesJson;
+        try {
+            sourcesJson = objectMapper.writeValueAsString(response.sources());
+        } catch (JsonProcessingException e) {
+            sourcesJson = "[]";
+        }
+        chatMessageRepository.save(
+                new ChatMessage(userId, repoKey, question, response.answer(), sourcesJson));
     }
 }
