@@ -88,17 +88,7 @@ public class AskService {
                         Question: {question}
                         """;
 
-        String answer = chat.prompt()
-                .user(u -> {
-                    u.text(userPrompt)
-                            .param("context", context)
-                            .param("question", question);
-                    if (!history.isBlank()) {
-                        u.param("history", history);
-                    }
-                })
-                .call()
-                .content();
+        String answer = callChatWithRetry(userPrompt, context, history, question);
 
         List<Source> sources = hits.stream()
                 .map(d -> new Source(
@@ -123,4 +113,50 @@ public class AskService {
         chatMessageRepository.save(
                 new ChatMessage(userId, repoKey, question, response.answer(), sourcesJson));
     }
+
+
+    private String callChatWithRetry(String userPrompt, String context, String history, String question) {
+        int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return chat.prompt()
+                        .user(u -> {
+                            u.text(userPrompt)
+                                    .param("context", context)
+                                    .param("question", question);
+                            if (!history.isBlank()) {
+                                u.param("history", history);
+                            }
+                        })
+                        .call()
+                        .content();
+            } catch (RuntimeException e) {
+                if (!isTemporaryOverload(e) || attempt == maxAttempts) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(2_000L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+        throw new IllegalStateException("Unreachable");
+    }
+
+    private boolean isTemporaryOverload(Throwable t) {
+        while (t != null) {
+            String msg = t.getMessage();
+            if (msg != null && (msg.contains("503")
+                    || msg.toLowerCase().contains("high demand")
+                    || msg.toLowerCase().contains("overloaded"))) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
+    }
+
+
 }

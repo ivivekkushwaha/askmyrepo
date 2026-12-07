@@ -101,11 +101,26 @@ public class RepoController {
     }
 
     @GetMapping("/repos/status")
-    IndexStatus status(@RequestParam String repoUrl) {
+    IndexStatus status(@RequestParam String repoUrl,
+                       @AuthenticationPrincipal OAuth2User user) {
         RepoRef ref = RepoRef.parse(repoUrl);
         IndexStatus s = status.get(ref.key());
-        if (s == null) throw new NotFoundException("This repo has not been indexed yet.");
-        return s;
+        if (s != null) {
+            return s;
+        }
+
+        return indexedRepoRepository.findByUserIdAndRepoKey(userId(user), ref.key())
+                .map(repo -> {
+                    IndexState state;
+                    try {
+                        state = IndexState.valueOf(repo.getStatus());
+                    } catch (Exception ignored) {
+                        state = IndexState.READY;
+                    }
+                    int chunks = Math.max(0, repo.getChunkCount());
+                    return new IndexStatus(state, chunks, chunks, repo.getStatus());
+                })
+                .orElseThrow(() -> new NotFoundException("This repo has not been indexed yet."));
     }
 
     @GetMapping("/me")
