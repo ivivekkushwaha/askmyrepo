@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: askmyrepo
+
+  security:
+    oauth2:
+      client:
+        registration:
+          github:
+            client-id: ${GITHUB_CLIENT_ID}
+            client-secret: ${GITHUB_CLIENT_SECRET}
+            scope: read:user
+
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${POSTGRES_DB:askmyrepo}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:postgres}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+  ai:
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY}
+        chat:
+          model: ${GEMINI_CHAT_MODEL:gemini-3.1-flash-lite}
+          temperature: 0.2
+        embedding:
+          api-key: ${GEMINI_API_KEY}
+          text:
+            model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+            dimensions: 768
+
+    vectorstore:
+      pgvector:
+        index-type: hnsw
+        distance-type: COSINE_DISTANCE
+        dimensions: 768
+        table-name: ${PGVECTOR_TABLE_NAME:vector_store}
+        schema-name: ${PGVECTOR_SCHEMA_NAME:public}
+        initialize-schema: true
+
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 25MB
+      max-request-size: 50MB
+
+
+  app:
+    rag:
+      chunk-size: 600
+      chunk-overlap: 100
+      top-k: 5
+      similarity-threshold: 0.0
+      max-chunks: 10
+      max-tokens: 4000
+
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:8080}
+      allowed-methods: ${CORS_ALLOWED_METHODS:GET,POST,PUT,DELETE,OPTIONS}
+      allowed-headers: ${CORS_ALLOWED_HEADERS:Content-Type,Authorization}
+      allow-credentials: true
+      max-age: 3600
+
+
+askmyrepo:
+  ingest:
+    max-files: 300
+    max-file-bytes: 100000
+    max-total-bytes: 3000000
+
+  limits:
+    asks-per-user: 15
+    indexes-per-user: 5
+    asks-global: 100
+    indexes-global: 50
