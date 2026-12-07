@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: askmyrepo
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5433:5432"
     volumes:
@@ -37,7 +37,7 @@ services:
       # Inside Docker Compose, Spring Boot connects to service 'db' on internal port 5432
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/askmyrepo
       SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
 
       # GitHub OAuth2 & Optional Ingestion Token
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID}
