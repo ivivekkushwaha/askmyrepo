@@ -36,7 +36,8 @@ public class SecurityConfig {
         var apiEndpoints = new OrRequestMatcher(
                 matcher.matcher("/me"),
                 matcher.matcher("/repos/**"),
-                matcher.matcher("/ask")
+                matcher.matcher("/ask"),
+                matcher.matcher("/admin/**")
         );
 
         AuthenticationEntryPoint unauthorizedJsonEntryPoint = (request, response, authException) -> {

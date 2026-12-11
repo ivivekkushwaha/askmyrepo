@@ -11,12 +11,16 @@ import com.vivek.askmyrepo.ingest.IndexState;
 import com.vivek.askmyrepo.ingest.IndexStatus;
 import com.vivek.askmyrepo.ingest.IndexStatusStore;
 import com.vivek.askmyrepo.ingest.RepoRef;
+import com.vivek.askmyrepo.plan.Plan;
+import com.vivek.askmyrepo.plan.PlanLimits;
+import com.vivek.askmyrepo.plan.PlanService;
 import com.vivek.askmyrepo.repository.ChatMessageRepository;
 import com.vivek.askmyrepo.repository.IndexedRepoRepository;
 import com.vivek.askmyrepo.service.AskService;
 import com.vivek.askmyrepo.service.IndexService;
 import com.vivek.askmyrepo.service.RepoDeleteService;
 import com.vivek.askmyrepo.service.UsageLimiter;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +41,7 @@ public class RepoController {
     private final IndexStatusStore status;
     private final UsageLimiter limiter;
     private final LimitProperties limits;
+    private final PlanService planService;
     private final IndexedRepoRepository indexedRepoRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final ObjectMapper objectMapper;
@@ -48,6 +53,7 @@ public class RepoController {
             IndexStatusStore status,
             UsageLimiter limiter,
             LimitProperties limits,
+            PlanService planService,
             IndexedRepoRepository indexedRepoRepository,
             ChatMessageRepository chatMessageRepository,
             ObjectMapper objectMapper) {
@@ -57,6 +63,7 @@ public class RepoController {
         this.status = status;
         this.limiter = limiter;
         this.limits = limits;
+        this.planService = planService;
         this.indexedRepoRepository = indexedRepoRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.objectMapper = objectMapper;
@@ -180,20 +187,33 @@ public class RepoController {
     @GetMapping("/me")
     MeResponse me(@AuthenticationPrincipal OAuth2User user) {
         String uid = userId(user);
-        boolean admin = limiter.isAdmin(uid);
-        int asksLeft = admin
-                ? Math.max(0, limits.asksGlobal() - limiter.used("ask", "global"))
-                : Math.max(0, limits.asksPerUser() - limiter.used("ask", uid));
-        int indexesLeft = admin
-                ? Math.max(0, limits.indexesGlobal() - limiter.used("index", "global"))
-                : Math.max(0, limits.indexesPerUser() - limiter.used("index", uid));
+        Plan plan = planService.effectivePlan(uid);
+        boolean unlimited = plan == Plan.ADMIN;
+        PlanLimits planLimits = planService.limitsFor(plan);
+        int asksLimit = planLimits.asksPerDay();
+        int indexesLimit = planLimits.indexesPerDay();
+        int asksLeft = unlimited ? -1 : Math.max(0, asksLimit - limiter.used("ask", uid));
+        int indexesLeft = unlimited ? -1 : Math.max(0, indexesLimit - limiter.used("index", uid));
+        String planExpiresAt = plan == Plan.PRO
+                ? planService.activeProExpiry(uid).map(Instant::toString).orElse(null)
+                : null;
         return new MeResponse(
                 user.getAttribute("id"),
                 user.getAttribute("login"),
                 user.getAttribute("avatar_url"),
+                plan.name(),
+                planExpiresAt,
+                unlimited,
+                asksLimit,
+                indexesLimit,
                 asksLeft,
                 indexesLeft,
-                admin
+                planService.proPriceInr(),
+                planService.defaultProDays(),
+                planService.freeAsksPerDay(),
+                planService.freeIndexesPerDay(),
+                planService.proAsksPerDay(),
+                planService.proIndexesPerDay()
         );
     }
 
@@ -238,9 +258,19 @@ public class RepoController {
             Object id,
             String login,
             String avatar,
+            String plan,
+            String planExpiresAt,
+            boolean unlimited,
+            int asksLimit,
+            int indexesLimit,
             int asksLeft,
             int indexesLeft,
-            boolean unlimited) {}
+            int proPriceInr,
+            int proDurationDays,
+            int freeAsksLimit,
+            int freeIndexesLimit,
+            int proAsksLimit,
+            int proIndexesLimit) {}
 
     public record SavedMessageResponse(
             Long id,

@@ -101,12 +101,22 @@ askmyrepo:
     max-total-bytes: 3000000
 
   limits:
-    asks-per-user: 2
+    asks-per-user: 15
     indexes-per-user: 5
     asks-global: 100
     indexes-global: 50
 
     admin-ids: ${ADMIN_GITHUB_IDS:}
+
+  plans:
+    free:
+      asks-per-day: ${askmyrepo.limits.asks-per-user:15}
+      indexes-per-day: ${askmyrepo.limits.indexes-per-user:5}
+    pro:
+      asks-per-day: 50
+      indexes-per-day: 10
+      duration-days: 30
+      price-inr: 100
 
 
 

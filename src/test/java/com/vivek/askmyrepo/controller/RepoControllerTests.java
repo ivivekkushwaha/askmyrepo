@@ -14,6 +14,9 @@ import com.vivek.askmyrepo.ingest.IndexState;
 import com.vivek.askmyrepo.ingest.IndexStatus;
 import com.vivek.askmyrepo.ingest.IndexStatusStore;
 import com.vivek.askmyrepo.ingest.RepoRef;
+import com.vivek.askmyrepo.plan.Plan;
+import com.vivek.askmyrepo.plan.PlanLimits;
+import com.vivek.askmyrepo.plan.PlanService;
 import com.vivek.askmyrepo.repository.ChatMessageRepository;
 import com.vivek.askmyrepo.repository.IndexedRepoRepository;
 import com.vivek.askmyrepo.service.AskService;
@@ -97,6 +100,9 @@ class RepoControllerTests {
 
     @MockitoBean
     private UsageLimiter limiter;
+
+    @MockitoBean
+    private PlanService planService;
 
     @MockitoBean
     private IndexedRepoRepository indexedRepoRepository;
@@ -191,8 +197,15 @@ class RepoControllerTests {
     @Test
     void meReturnsUserAndNonNegativeQuotas() throws Exception {
         MockHttpSession session = authenticatedSession(42L, "octocat");
-        when(limiter.isAdmin("42")).thenReturn(false);
-        when(limiter.used("ask", "42")).thenReturn(5);
+        when(planService.effectivePlan("42")).thenReturn(Plan.FREE);
+        when(planService.limitsFor(Plan.FREE)).thenReturn(new PlanLimits(15, 5));
+        when(planService.proPriceInr()).thenReturn(100);
+        when(planService.defaultProDays()).thenReturn(30);
+        when(planService.freeAsksPerDay()).thenReturn(15);
+        when(planService.freeIndexesPerDay()).thenReturn(5);
+        when(planService.proAsksPerDay()).thenReturn(50);
+        when(planService.proIndexesPerDay()).thenReturn(10);
+        when(limiter.used("ask", "42")).thenReturn(20);
         when(limiter.used("index", "42")).thenReturn(1);
 
         mockMvc.perform(get("/me").session(session))
@@ -200,22 +213,65 @@ class RepoControllerTests {
                 .andExpect(jsonPath("$.id").value(42))
                 .andExpect(jsonPath("$.login").value("octocat"))
                 .andExpect(jsonPath("$.avatar").value("https://avatars.githubusercontent.com/u/42"))
+                .andExpect(jsonPath("$.plan").value("FREE"))
+                .andExpect(jsonPath("$.planExpiresAt").doesNotExist())
+                .andExpect(jsonPath("$.asksLimit").value(15))
+                .andExpect(jsonPath("$.indexesLimit").value(5))
                 .andExpect(jsonPath("$.asksLeft").value(0))
                 .andExpect(jsonPath("$.indexesLeft").value(4))
-                .andExpect(jsonPath("$.unlimited").value(false));
+                .andExpect(jsonPath("$.unlimited").value(false))
+                .andExpect(jsonPath("$.proPriceInr").value(100));
     }
 
     @Test
-    void meGivesAdminsGlobalRemainingQuotas() throws Exception {
-        MockHttpSession session = authenticatedSession(999L, "admin");
-        when(limiter.isAdmin("999")).thenReturn(true);
-        when(limiter.used("ask", "global")).thenReturn(10);
-        when(limiter.used("index", "global")).thenReturn(3);
+    void meReturnsProPlanAndExpiryForProUser() throws Exception {
+        MockHttpSession session = authenticatedSession(77L, "prodev");
+        java.time.Instant expiry = java.time.Instant.parse("2027-01-10T00:00:00Z");
+        when(planService.effectivePlan("77")).thenReturn(Plan.PRO);
+        when(planService.limitsFor(Plan.PRO)).thenReturn(new PlanLimits(50, 10));
+        when(planService.activeProExpiry("77")).thenReturn(Optional.of(expiry));
+        when(planService.proPriceInr()).thenReturn(100);
+        when(planService.defaultProDays()).thenReturn(30);
+        when(planService.freeAsksPerDay()).thenReturn(15);
+        when(planService.freeIndexesPerDay()).thenReturn(5);
+        when(planService.proAsksPerDay()).thenReturn(50);
+        when(planService.proIndexesPerDay()).thenReturn(10);
+        when(limiter.used("ask", "77")).thenReturn(12);
+        when(limiter.used("index", "77")).thenReturn(2);
 
         mockMvc.perform(get("/me").session(session))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.asksLeft").value(90))
-                .andExpect(jsonPath("$.indexesLeft").value(47))
+                .andExpect(jsonPath("$.plan").value("PRO"))
+                .andExpect(jsonPath("$.planExpiresAt").value("2027-01-10T00:00:00Z"))
+                .andExpect(jsonPath("$.unlimited").value(false))
+                .andExpect(jsonPath("$.asksLimit").value(50))
+                .andExpect(jsonPath("$.indexesLimit").value(10))
+                .andExpect(jsonPath("$.asksLeft").value(38))
+                .andExpect(jsonPath("$.indexesLeft").value(8));
+    }
+
+    @Test
+    void meReturnsUnlimitedAndMinusOneForAdmins() throws Exception {
+        MockHttpSession session = authenticatedSession(999L, "admin");
+        when(planService.effectivePlan("999")).thenReturn(Plan.ADMIN);
+        when(planService.limitsFor(Plan.ADMIN)).thenReturn(new PlanLimits(-1, -1));
+        when(planService.proPriceInr()).thenReturn(100);
+        when(planService.defaultProDays()).thenReturn(30);
+        when(planService.freeAsksPerDay()).thenReturn(15);
+        when(planService.freeIndexesPerDay()).thenReturn(5);
+        when(planService.proAsksPerDay()).thenReturn(50);
+        when(planService.proIndexesPerDay()).thenReturn(10);
+
+        mockMvc.perform(get("/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(999))
+                .andExpect(jsonPath("$.login").value("admin"))
+                .andExpect(jsonPath("$.avatar").value("https://avatars.githubusercontent.com/u/999"))
+                .andExpect(jsonPath("$.plan").value("ADMIN"))
+                .andExpect(jsonPath("$.asksLimit").value(-1))
+                .andExpect(jsonPath("$.indexesLimit").value(-1))
+                .andExpect(jsonPath("$.asksLeft").value(-1))
+                .andExpect(jsonPath("$.indexesLeft").value(-1))
                 .andExpect(jsonPath("$.unlimited").value(true));
     }
 

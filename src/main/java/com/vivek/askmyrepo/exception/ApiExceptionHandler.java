@@ -38,6 +38,11 @@ public class ApiExceptionHandler {
         return ResponseEntity.badRequest().body(new ErrorBody("Invalid parameter: " + e.getName()));
     }
 
+    @ExceptionHandler(ForbiddenException.class)
+    ResponseEntity<ErrorBody> forbidden(ForbiddenException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ErrorBody(e.getMessage()));
+    }
+
     @ExceptionHandler({NotFoundException.class, NoResourceFoundException.class})
     ResponseEntity<ErrorBody> notFound(Exception e) {
         String msg = e instanceof NotFoundException ? e.getMessage() : "Resource not found.";
