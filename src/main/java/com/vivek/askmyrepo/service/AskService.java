@@ -89,12 +89,15 @@ public class AskService {
                         """;
 
         String answer = callChatWithRetry(userPrompt, context, history, question);
+        if (answer == null || answer.isBlank()) {
+            answer = "I couldn't generate an answer from the indexed code snippets. Please try rephrasing your question.";
+        }
 
         List<Source> sources = hits.stream()
                 .map(d -> new Source(
-                        String.valueOf(d.getMetadata().get("path")),
-                        ((Number) d.getMetadata().get("startLine")).intValue(),
-                        ((Number) d.getMetadata().get("endLine")).intValue()))
+                        String.valueOf(d.getMetadata().getOrDefault("path", "")),
+                        toInt(d.getMetadata().get("startLine"), 1),
+                        toInt(d.getMetadata().get("endLine"), 1)))
                 .distinct()
                 .toList();
 
@@ -143,6 +146,18 @@ public class AskService {
             }
         }
         throw new IllegalStateException("Unreachable");
+    }
+
+    private int toInt(Object value, int fallback) {
+        if (value instanceof Number n) return n.intValue();
+        if (value instanceof String s) {
+            try {
+                return Integer.parseInt(s);
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
     }
 
     private boolean isTemporaryOverload(Throwable t) {

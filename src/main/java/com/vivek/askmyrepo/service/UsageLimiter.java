@@ -1,40 +1,76 @@
 package com.vivek.askmyrepo.service;
 
+import com.vivek.askmyrepo.dto.LimitProperties;
 import com.vivek.askmyrepo.exception.RateLimitedException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-
 @Component
 public class UsageLimiter {
-    private final Map<String, Integer> counts = new HashMap<>();
-    private LocalDate day = LocalDate.now(ZoneOffset.UTC);
+    private final JdbcTemplate jdbc;
+    private final LimitProperties props;
 
-    public synchronized void check(String action, String userId, int userLimit, int globalLimit) {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        if (!today.equals(day)) {      // new day: reset everything
-            counts.clear();
-            day = today;
-        }
-        String userKey = action + ":" + userId;
-        String globalKey = action + ":global";
+    public UsageLimiter(JdbcTemplate jdbc, LimitProperties props) {
+        this.jdbc = jdbc;
+        this.props = props;
+    }
 
-        if (counts.getOrDefault(globalKey, 0) >= globalLimit) {
+    public boolean isAdmin(String userId) {
+        return props.adminIds() != null && props.adminIds().contains(userId);
+    }
+
+    public void check(String action, String userId, int userLimit, int globalLimit) {
+        String globalKey = key(action, "global");
+
+        int g = increment(globalKey);
+        if (g > globalLimit) {
+            decrement(globalKey);
             throw new RateLimitedException("AskMyRepo has reached its free daily capacity. Please try again tomorrow.");
         }
-        if (counts.getOrDefault(userKey, 0) >= userLimit) {
+        if (isAdmin(userId)) return;           // admins skip the per-user limit
+
+        String userKey = key(action, userId);
+        int u = increment(userKey);
+        if (u > userLimit) {
+            decrement(userKey);
+            decrement(globalKey);
             throw new RateLimitedException("You've used your " + userLimit + " free " + action
                     + "s for today. Please come back tomorrow.");
         }
-        counts.merge(userKey, 1, Integer::sum);
-        counts.merge(globalKey, 1, Integer::sum);
     }
 
-    public synchronized int used(String action, String userId) {
-        if (!LocalDate.now(ZoneOffset.UTC).equals(day)) return 0;
-        return counts.getOrDefault(action + ":" + userId, 0);
+    public int used(String action, String userId) {
+        List<Integer> r = jdbc.queryForList(
+                "SELECT used FROM usage_counter WHERE id = ?", Integer.class, key(action, userId));
+        return r.isEmpty() ? 0 : r.get(0);
+    }
+
+    public void refund(String action, String userId) {
+        decrement(key(action, "global"));
+        if (!isAdmin(userId)) {
+            decrement(key(action, userId));
+        }
+    }
+
+    private String key(String action, String who) {
+        return LocalDate.now(ZoneOffset.UTC) + ":" + action + ":" + who;
+    }
+
+    private int increment(String id) {
+        Integer count =  jdbc.queryForObject("""
+                INSERT INTO usage_counter (id, day, used) VALUES (?, ?, 1)
+                ON CONFLICT (id) DO UPDATE SET used = usage_counter.used + 1
+                RETURNING used
+                """, Integer.class, id, LocalDate.now(ZoneOffset.UTC));
+        return count != null ? count : 0;
+    }
+
+    private void decrement(String id) {
+        jdbc.update("UPDATE usage_counter SET used = GREATEST(used - 1, 0) WHERE id = ?", id);
     }
 }

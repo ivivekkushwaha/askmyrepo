@@ -9,10 +9,10 @@
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
     <groupId>com.vivek</groupId>
-    <artifactId>askmyrepo</artifactId>
+    <artifactId>askmyrepo-backend</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>askmyrepo</name>
-    <description>askmyrepo</description>
+    <name>askmyrepo-backend</name>
+    <description>askmyrepo-backend</description>
     <url/>
     <licenses>
         <license/>
@@ -78,6 +78,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-oauth2-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-jdbc</artifactId>
         </dependency>
 
     </dependencies>

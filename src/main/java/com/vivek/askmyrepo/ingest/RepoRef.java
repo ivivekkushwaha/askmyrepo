@@ -21,4 +21,6 @@ public record RepoRef(String owner, String repo) {
     }
 
     public String key() { return owner + "/" + repo; }
+
+    public String canonicalUrl() { return "https://github.com/" + owner + "/" + repo; }
 }

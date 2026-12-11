@@ -6,13 +6,24 @@ server:
   forward-headers-strategy: framework
   servlet:
     session:
+      timeout: 7d
       cookie:
         same-site: ${COOKIE_SAME_SITE:lax}
         secure: ${COOKIE_SECURE:false}
 
+
+
 spring:
   application:
     name: askmyrepo
+
+  sql:
+    init:
+      mode: always
+
+  session:
+    jdbc:
+      initialize-schema: always
 
   security:
     oauth2:
@@ -90,7 +101,13 @@ askmyrepo:
     max-total-bytes: 3000000
 
   limits:
-    asks-per-user: 15
+    asks-per-user: 2
     indexes-per-user: 5
     asks-global: 100
     indexes-global: 50
+
+    admin-ids: ${ADMIN_GITHUB_IDS:}
+
+
+
+

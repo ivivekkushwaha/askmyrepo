@@ -41,48 +41,86 @@ public class IndexService {
         String key = ref.key();
         try {
             status.set(key, new IndexStatus(IndexState.INDEXING, 0, 0, "Downloading repo"));
-            saveOrUpdateRepo(userId, key, repoUrl, IndexState.INDEXING.name(), 0);
-
-            vectorStore.delete(new FilterExpressionBuilder().eq("repo", key).build());
+            updateExistingRepos(key, IndexState.INDEXING.name(), 0);
 
             List<Document> chunks = fetcher.fetch(ref.owner(), ref.repo()).stream()
                     .flatMap(f -> chunker.chunk(key, f).stream())
                     .toList();
             if (chunks.isEmpty()) {
                 status.set(key, new IndexStatus(IndexState.FAILED, 0, 0, "No supported code files found"));
-                saveOrUpdateRepo(userId, key, repoUrl, IndexState.FAILED.name(), 0);
+                updateExistingRepos(key, IndexState.FAILED.name(), 0);
                 return;
             }
 
+            if (!indexedRepoRepository.existsByRepoKey(key)) {
+                status.delete(key);
+                return;
+            }
+
+            vectorStore.delete(new FilterExpressionBuilder().eq("repo", key).build());
+
             int total = chunks.size(), batchSize = 20;
             for (int i = 0; i < total; i += batchSize) {
+                if (!indexedRepoRepository.existsByRepoKey(key)) {
+                    vectorStore.delete(new FilterExpressionBuilder().eq("repo", key).build());
+                    status.delete(key);
+                    return;
+                }
                 addWithRetry(chunks.subList(i, Math.min(i + batchSize, total)));
                 int done = Math.min(i + batchSize, total);
                 status.set(key, new IndexStatus(IndexState.INDEXING, done, total, "Embedding code"));
-                Thread.sleep(15_000);
+                if (done < total) {
+                    Thread.sleep(15_000);
+                }
+            }
+
+            if (!indexedRepoRepository.existsByRepoKey(key)) {
+                vectorStore.delete(new FilterExpressionBuilder().eq("repo", key).build());
+                status.delete(key);
+                return;
             }
 
             status.set(key, new IndexStatus(IndexState.READY, total, total, "Ready"));
-            saveOrUpdateRepo(userId, key, repoUrl, IndexState.READY.name(), total);
+            updateExistingRepos(key, IndexState.READY.name(), total);
         } catch (Exception e) {
             log.error("Indexing failed for {}", key, e);
-            status.set(key, new IndexStatus(IndexState.FAILED, 0, 0, userMessage(e)));
-            saveOrUpdateRepo(userId, key, repoUrl, IndexState.FAILED.name(), 0);
+            if (indexedRepoRepository.existsByRepoKey(key)) {
+                status.set(key, new IndexStatus(IndexState.FAILED, 0, 0, userMessage(e)));
+                updateExistingRepos(key, IndexState.FAILED.name(), 0);
+            } else {
+                status.delete(key);
+            }
         }
     }
 
-    private void saveOrUpdateRepo(String userId, String repoKey, String repoUrl, String repoStatus, int chunkCount) {
-        IndexedRepo entity = indexedRepoRepository.findByUserIdAndRepoKey(userId, repoKey)
-                .map(existing -> {
-                    existing.markUpdated(repoStatus, chunkCount);
-                    return existing;
-                })
-                .orElseGet(() -> new IndexedRepo(userId, repoKey, repoUrl, repoStatus, chunkCount));
-        indexedRepoRepository.save(entity);
+    public void saveOrUpdateRepo(String userId, String repoKey, String repoUrl, String repoStatus, int chunkCount) {
+        List<IndexedRepo> matching = indexedRepoRepository.findByRepoKey(repoKey);
+        boolean foundUser = false;
+        for (IndexedRepo existing : matching) {
+            existing.markUpdated(repoStatus, chunkCount);
+            if (userId.equals(existing.getUserId())) {
+                foundUser = true;
+            }
+        }
+        if (!foundUser) {
+            matching.add(new IndexedRepo(userId, repoKey, repoUrl, repoStatus, chunkCount));
+        }
+        indexedRepoRepository.saveAll(matching);
+    }
+
+    private void updateExistingRepos(String repoKey, String repoStatus, int chunkCount) {
+        List<IndexedRepo> matching = indexedRepoRepository.findByRepoKey(repoKey);
+        if (matching.isEmpty()) return;
+        for (IndexedRepo existing : matching) {
+            existing.markUpdated(repoStatus, chunkCount);
+        }
+        indexedRepoRepository.saveAll(matching);
     }
 
     private String userMessage(Exception e) {
-        if (e instanceof NotFoundException || e instanceof BadRequestException) return e.getMessage();
+        if ((e instanceof NotFoundException || e instanceof BadRequestException) && e.getMessage() != null) {
+            return e.getMessage();
+        }
         if (isRateLimit(e)) return "The AI service is busy. Please try again in a minute.";
         return "Indexing failed. Please try again.";
     }
